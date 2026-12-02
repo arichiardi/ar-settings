@@ -4,9 +4,7 @@ curl
 ddns-scripts
 etherwake
 ethtool
-ip6tables
 ipset
-iptables
 libcurl4
 libnetfilter-conntrack3
 libnettle8
