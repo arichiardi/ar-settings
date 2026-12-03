@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -eu
+
+systemd_user="${USER_SYSTEMD:?set USER_SYSTEMD to the login whose systemd user journal to read}"
+
+calling_user="$(id -un)"
+
+if [[ "$calling_user" == "$systemd_user" ]]; then
+    exec journalctl --full --no-pager "$@"
+else
+    exec sudo -u "$systemd_user" journalctl --user --full --no-pager "$@"
+fi
