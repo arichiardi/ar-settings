@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -eu
+
+systemd_user="${USER_SYSTEMD:?set USER_SYSTEMD to the login whose user shell to open}"
+
+calling_user="$(id -un)"
+
+# Open an interactive login shell as the target user, inside that user's
+# systemd user manager, so the shell has the user bus (DBUS_SESSION_BUS_ADDRESS
+# and XDG_RUNTIME_DIR) wired. systemd-run --user --machine=<user>@ starts bash
+# in a transient scope of the target user manager (--pty allocates a tty); the
+# unit cleans up on exit. This is the bus context that `sudo -u <user>
+# systemctl --user` lacks, because sudo does not forward the session env.
+#
+# Forward the ssh marker the way sshd does, so a shell reached over ssh still
+# reports as remote. No PATH prepend: the target user's own profile sets it.
+ssh=()
+if [[ -n "${SSH_CLIENT:-}" ]]; then
+    ssh=(--setenv=SSH_CLIENT="$SSH_CLIENT")
+fi
+
+unit="${systemd_user}-shell-$$"
+args=(systemd-run --machine="${systemd_user}@" --user --quiet --pty
+      --unit="${unit}" "${ssh[@]}"
+      /bin/bash --login)
+
+if [[ "$calling_user" == "$systemd_user" ]]; then
+    exec "${args[@]}"
+else
+    exec sudo "${args[@]}"
+fi
