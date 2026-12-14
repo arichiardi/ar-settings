@@ -149,3 +149,6 @@ for f in "${HOME}/.bashrc.d"/[0-9][0-9]-*.bashrc; do
     fi
   fi
 done
+
+# Collapse duplicate PATH entries left by repeated sourcing.
+path_dedup

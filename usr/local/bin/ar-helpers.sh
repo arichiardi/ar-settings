@@ -29,6 +29,23 @@ function installnote { echo_info "   $1"; }
 function skipping    { echo_skip "   already installed; skipping."; }
 function success     { echo_ok   "   success!"; }
 
+# Remove duplicate PATH entries, keeping the first occurrence.
+# The .profile.d and .bashrc.d fragments prepend to $PATH. Repeated
+# sourcing (exec-path-from-shell runs twice, nested login shells) would
+# otherwise grow PATH without bound.
+function path_dedup {
+    local - dir newpath=
+    local IFS=:
+    set -f
+    for dir in $PATH; do
+        case ":${newpath}:" in
+            *":${dir}:"*) ;;
+            *) newpath="${newpath:+${newpath}:}${dir}" ;;
+        esac
+    done
+    PATH="$newpath"
+}
+
 # Detects the package manager for this distro and sets:
 #   pkg_mgr          - the manager binary (pacman, yay, apk, apt-get)
 #   pkg_install_args - the arguments that make it install (e.g. "-S --noconfirm")

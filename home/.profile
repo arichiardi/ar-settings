@@ -9,3 +9,6 @@ for f in "${HOME}/.profile.d"/[0-9][0-9]-*.bash; do
     fi
   fi
 done
+
+# Collapse duplicate PATH entries left by repeated sourcing.
+path_dedup
