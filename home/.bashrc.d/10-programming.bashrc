@@ -68,7 +68,7 @@ if command -v goose >/dev/null 2>&1; then
 fi
 
 # pi
-if command -v pi >/dev/null 2>&1; then
+if command -v pi >/dev/null 2>&1 && [[ "${SANDBOX_PI:-1}" != "0" ]]; then
     if is_os darwin; then
         alias pi="$(pinentry_hint)agent-sandbox-macos pi"
     elif is_os linux; then
