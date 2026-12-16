@@ -6,6 +6,9 @@ if `is_os darwin`; then
 fi
 
 if `is_os darwin`; then
+     # Keep Homebrew ahead of the MDM-injected /pkg path and the system dirs,
+     # so bare names like bash and npm resolve to Homebrew, not /bin.
+     export PATH="${homebrew_dir}/bin:${homebrew_dir}/sbin":$PATH
      export PATH="${homebrew_dir}/opt/coreutils/libexec/gnubin":$PATH
      export PATH="${homebrew_dir}/opt/grep/libexec/gnubin":$PATH
      export PATH="${homebrew_dir}/opt/python@3/libexec/bin":$PATH
