@@ -36,6 +36,7 @@ function success     { echo_ok   "   success!"; }
 function path_dedup {
     local dir newpath=
     local IFS=:
+    local saved_opts=$-
     set -f
     for dir in $PATH; do
         case ":${newpath}:" in
@@ -43,6 +44,7 @@ function path_dedup {
             *) newpath="${newpath:+${newpath}:}${dir}" ;;
         esac
     done
+    case "$saved_opts" in *f*) ;; *) set +f ;; esac
     PATH="$newpath"
 }
 
