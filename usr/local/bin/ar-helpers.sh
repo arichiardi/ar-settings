@@ -34,7 +34,7 @@ function success     { echo_ok   "   success!"; }
 # sourcing (exec-path-from-shell runs twice, nested login shells) would
 # otherwise grow PATH without bound.
 function path_dedup {
-    local - dir newpath=
+    local dir newpath=
     local IFS=:
     set -f
     for dir in $PATH; do
