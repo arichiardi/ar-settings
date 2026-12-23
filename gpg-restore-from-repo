@@ -101,6 +101,18 @@ else
     selected=("${gpg_managed_files[@]}")
 fi
 
+# Run diff, piping through diff-so-fancy when it is installed
+# and stdout is a terminal. Piped output stays plain, so logs
+# and tests get no ANSI codes. Return diff's exit code, not
+# the formatter's.
+function diff_output() {
+    if command -v diff-so-fancy >/dev/null 2>&1 && [[ -t 1 ]]; then
+        diff "$@" | diff-so-fancy
+        return "${PIPESTATUS[0]}"
+    fi
+    diff "$@"
+}
+
 # Show a unified diff of the live file (left) against the
 # decrypted temporary file (right). A missing live file diffs
 # against /dev/null. An unreadable live file is read through
@@ -108,12 +120,12 @@ fi
 function show_diff() {
     local dest=$1 decrypted=$2 src_gpg=$3
     if [[ ! -e "$dest" ]]; then
-        diff -u --label "$dest (missing)" --label "$src_gpg (decrypted)" /dev/null "$decrypted"
+        diff_output -u --label "$dest (missing)" --label "$src_gpg (decrypted)" /dev/null "$decrypted"
     elif [[ -r "$dest" ]]; then
-        diff -u --label "$dest" --label "$src_gpg (decrypted)" "$dest" "$decrypted"
+        diff_output -u --label "$dest" --label "$src_gpg (decrypted)" "$dest" "$decrypted"
     else
         sudo -v
-        diff -u --label "$dest" --label "$src_gpg (decrypted)" <(sudo cat "$dest") "$decrypted"
+        diff_output -u --label "$dest" --label "$src_gpg (decrypted)" <(sudo cat "$dest") "$decrypted"
     fi
 }
 
