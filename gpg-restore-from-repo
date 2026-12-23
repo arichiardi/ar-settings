@@ -205,7 +205,9 @@ for entry in "${selected[@]}"; do
     show_diff "$dest" "$decrypted_tmp" "$src_gpg"
     diff_rc=$?
     set -e
-    if [[ $diff_rc -eq 0 ]]; then
+    # A missing live file diffs as empty against an empty
+    # decrypted file, which returns 0. It still needs creating.
+    if [[ $diff_rc -eq 0 && -e $dest ]]; then
         echo_info "Unmodified: $dest"
         unmodified=$((unmodified + 1))
         continue
