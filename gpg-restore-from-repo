@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+#
+# Decrypt repository <repo_path>.gpg files back to their live machine
+# locations. This is the reverse of gpg-backup-to-repo.
+#
+# The entries are shared with gpg-backup-to-repo as gpg_managed_files
+# in home/.local/bin/gpg-helpers.sh. Each entry is
+# "live_path:repo_path".
+#
+# Nothing is written before you see the change. Each file is
+# decrypted to a temporary file, diffed against the live file
+# (live on the left, decrypted on the right), and only then
+# confirmed per file. Identical files are skipped without a
+# prompt. A missing live file diffs against /dev/null.
+#
+# Flags:
+#   --dry-run   Show diffs only. Never write.
+#   --yes       Skip the per-file confirmation. The diff still shows.
+#   -h, --help  Show usage.
+#
+# With no argument the script processes every entry. Pass one or
+# more live paths, repo paths, or repo paths with .gpg to restrict
+# the run. Examples:
+#
+#   ./gpg-restore-from-repo --dry-run
+#   ./gpg-restore-from-repo ~/.config/pi/agent/models.json
+#   ./gpg-restore-from-repo home/.config/pi/agent/models.json.gpg
+#
+# The script has to be run from the ar-settings repository root.
+# Restore overwrites live files, so a non-interactive run needs
+# --yes or --dry-run.
+#
+set -euo pipefail
+
+source ./usr/local/bin/ar-helpers.sh
+source ./home/.local/bin/gpg-helpers.sh
+
+function usage {
+    cat <<'EOF'
+Usage: ./gpg-restore-from-repo [--dry-run] [--yes] [path ...]
+
+Decrypt <repo_path>.gpg files back to their live locations, showing
+a diff of live versus decrypted content and confirming per file
+before writing.
+
+Options:
+  --dry-run   Show diffs only. Never write.
+  --yes       Skip per-file confirmation. The diff still shows.
+  -h, --help  Show this help.
+
+Paths may be live paths, repo paths, or repo paths with .gpg.
+With no path, every entry in gpg_managed_files is processed.
+EOF
+}
+
+dry_run=
+assume_yes=
+positional=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --dry-run) dry_run=1 ;;
+        --yes|-y) assume_yes=1 ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; positional+=("$@"); break ;;
+        -*) echo_fail "Unknown option: $1"; usage >&2; exit 1 ;;
+        *) positional+=("$1") ;;
+    esac
+    shift
+done
+
+# confirm in ar-helpers.sh is a no-op without a terminal, which
+# would silently overwrite live files. Refuse that case unless
+# the caller opted in with --yes, or asked for --dry-run.
+if [[ -z "$dry_run" && -z "$assume_yes" && ! -t 0 ]]; then
+    echo_fail "Restore overwrites live files."
+    echo_info "Run from a terminal, or pass --yes, or pass --dry-run."
+    exit 1
+fi
+
+if [[ ${#positional[@]} -gt 0 ]]; then
+    selected=()
+    for want in "${positional[@]}"; do
+        found=
+        for entry in "${gpg_managed_files[@]}"; do
+            live=${entry%%:*}
+            repo=${entry#*:}
+            if [[ "$want" == "$live" || "$want" == "$repo" || "$want" == "$repo.gpg" ]]; then
+                selected+=("$entry")
+                found=1
+                break
+            fi
+        done
+        if [[ -z "$found" ]]; then
+            echo_fail "No entry matches: $want"
+            echo_info "Known entries:"
+            printf '  %s\n' "${gpg_managed_files[@]}"
+            exit 1
+        fi
+    done
+else
+    selected=("${gpg_managed_files[@]}")
+fi
+
+# Show a unified diff of the live file (left) against the
+# decrypted temporary file (right). A missing live file diffs
+# against /dev/null. An unreadable live file is read through
+# sudo into a process substitution, never to disk.
+function show_diff() {
+    local dest=$1 decrypted=$2 src_gpg=$3
+    if [[ ! -e "$dest" ]]; then
+        diff -u --label "$dest (missing)" --label "$src_gpg (decrypted)" /dev/null "$decrypted"
+    elif [[ -r "$dest" ]]; then
+        diff -u --label "$dest" --label "$src_gpg (decrypted)" "$dest" "$decrypted"
+    else
+        sudo -v
+        diff -u --label "$dest" --label "$src_gpg (decrypted)" <(sudo cat "$dest") "$decrypted"
+    fi
+}
+
+# Install the decrypted temporary file at the live path.
+# An existing file keeps its mode, owner, and group. A new file
+# under /etc gets root:root 0644, a new home file gets the
+# current user 0644. sudo is used only when the destination
+# directory or file is not writable by the caller.
+function write_dest() {
+    local dest=$1 decrypted=$2
+    local dir mode owner group
+    dir=$(dirname "$dest")
+    # Numeric ids: install by name fails when the group has no
+    # entry in /etc/group, which happens in containers.
+    if [[ -e "$dest" ]]; then
+        mode=$(stat -c %a "$dest")
+        owner=$(stat -c %u "$dest")
+        group=$(stat -c %g "$dest")
+    elif [[ "$dest" == /etc/* ]]; then
+        mode=0644
+        owner=0
+        group=0
+    else
+        mode=0644
+        owner=$(id -u)
+        group=$(id -g)
+    fi
+    local sudo_prefix=()
+    if ! { [[ -e "$dest" && -w "$dest" && -w "$dir" ]] || [[ ! -e "$dest" && -w "$dir" ]]; }; then
+        sudo_prefix=(sudo)
+    fi
+    "${sudo_prefix[@]}" mkdir -p "$dir"
+    "${sudo_prefix[@]}" install -o "$owner" -g "$group" -m "$mode" "$decrypted" "$dest"
+}
+
+# The temp files hold plaintext or gpg diagnostics. shred -u
+# zeroizes, truncates, and unlinks them on exit.
+gpg_err=$(mktemp --tmpdir gpg-restore-err.XXXXXX)
+decrypted_tmp=$(mktemp --tmpdir gpg-restore-decrypted.XXXXXX)
+trap 'shred -u "$gpg_err" "$decrypted_tmp" 2>/dev/null || true' EXIT
+
+updated=0
+would_update=0
+unmodified=0
+skipped=0
+
+for entry in "${selected[@]}"; do
+    dest=${entry%%:*}
+    repo=${entry#*:}
+    src_gpg="$repo.gpg"
+
+    if [[ ! -f "$src_gpg" ]]; then
+        echo_warn "Missing, skipping: $src_gpg"
+        continue
+    fi
+
+    echo_info "Decrypting: $src_gpg"
+    set +e
+    gpg --quiet --yes $gpg_symmetric_args --decrypt "$src_gpg" > "$decrypted_tmp" 2>"$gpg_err"
+    decrypt_rc=$?
+    set -e
+    if [[ $decrypt_rc -ne 0 ]]; then
+        echo_fail "Decrypt failed: $src_gpg"
+        while read -r line; do echo_info "  ${line#gpg: }"; done < "$gpg_err"
+        exit 1
+    fi
+
+    set +e
+    show_diff "$dest" "$decrypted_tmp" "$src_gpg"
+    diff_rc=$?
+    set -e
+    if [[ $diff_rc -eq 0 ]]; then
+        echo_info "Unmodified: $dest"
+        unmodified=$((unmodified + 1))
+        continue
+    fi
+    if [[ $diff_rc -gt 1 ]]; then
+        echo_fail "Diff failed for $dest (exit $diff_rc)"
+        exit 1
+    fi
+
+    if [[ -n "$dry_run" ]]; then
+        echo_info "Dry run: would update $dest from $src_gpg"
+        would_update=$((would_update + 1))
+        continue
+    fi
+
+    if [[ -z "$assume_yes" ]]; then
+        confirm "Overwrite $dest with decrypted $src_gpg?" || {
+            echo_skip "Skipped: $dest"
+            skipped=$((skipped + 1))
+            continue
+        }
+    fi
+
+    echo_info "Installing: $dest"
+    write_dest "$dest" "$decrypted_tmp"
+
+    echo_info "Verifying: $dest"
+    if [[ -r "$dest" ]]; then
+        cmp -s "$decrypted_tmp" "$dest" || {
+            echo_fail "Verify failed: $dest does not match $src_gpg"
+            exit 1
+        }
+    else
+        sudo cat "$dest" | cmp -s - "$decrypted_tmp" || {
+            echo_fail "Verify failed: $dest does not match $src_gpg"
+            exit 1
+        }
+    fi
+    echo_ok "Verified: $dest"
+    updated=$((updated + 1))
+done
+
+if [[ -n "$dry_run" ]]; then
+    echo_info "Dry run done: $would_update would update, $unmodified unmodified."
+else
+    echo_info "Done: $updated updated, $unmodified unmodified, $skipped skipped."
+fi

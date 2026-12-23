@@ -70,10 +70,15 @@ covers `baseUrl`, CORS origins, and allowed-host settings. When you see one,
 stop and ask the user, and propose to encrypt the file.
 
 `gpg-backup-to-repo` snapshots a live machine file into the repository as
-`<repo_path>.gpg`. Prefer `.gpg` files. Add a `"<machine_path>:<repo_path>"`
-entry to its `files` array and run it from the repository root. Pass a full
-live path to update selected entries only, for example
+`<repo_path>.gpg`. Prefer `.gpg` files. The entries live as
+`gpg_managed_files` in `home/.local/bin/gpg-helpers.sh`, shared with
+`gpg-restore-from-repo`. Add a `"<machine_path>:<repo_path>"` entry there
+and run the script from the repository root. Pass a full live path to
+update selected entries only, for example
 `./gpg-backup-to-repo ~/.config/pi/agent/models.json`.
+`gpg-restore-from-repo` runs the reverse: it diffs each decrypted file
+against the live file, confirms per file, and only then writes it.
+Use `--dry-run` to show diffs without writing.
 
 Known private files:
 

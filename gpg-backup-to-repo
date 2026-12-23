@@ -23,24 +23,14 @@ set -euo pipefail
 source ./usr/local/bin/ar-helpers.sh
 source ./home/.local/bin/gpg-helpers.sh
 
-all_files=(
-    "/etc/caddy/Caddyfile:etc/caddy/Caddyfile"
-    "/etc/caddy/conf.d/alba.conf:etc/caddy/conf.d/alba.conf"
-    "/etc/caddy/conf.d/alba/ai-api-handler.caddy:etc/caddy/conf.d/alba/ai-api-handler.caddy"
-    "/etc/caddy/conf.d/alba/llamaswap_handler.caddy:etc/caddy/conf.d/alba/llamaswap_handler.caddy"
-    "$HOME/.config/pi/agent/models.json:home/.config/pi/agent/models.json"
-    "$HOME/.config/pi/agent/settings.json:home/.config/pi/agent/settings.json"
-    "$HOME/.config/pi/agent/ar-llm/handoff.json:home/.config/pi/agent/ar-llm/handoff.json"
-    "$HOME/.config/pi/agent/ar-llm/custom-compaction.json:home/.config/pi/agent/ar-llm/custom-compaction.json"
-    "$HOME/.config/pi/agent/ar-llm/dir-providers.json:home/.config/pi/agent/ar-llm/dir-providers.json"
-    "$HOME/.config/pi/agent/ar-llm/skill-request-params.json:home/.config/pi/agent/ar-llm/skill-request-params.json"
-)
+# Entries live in gpg-helpers.sh as gpg_managed_files, shared
+# with gpg-restore-from-repo. Each entry is "live_path:repo_path".
 
 if [[ $# -gt 0 ]]; then
     selected=()
     for want in "$@"; do
         found=
-        for entry in "${all_files[@]}"; do
+        for entry in "${gpg_managed_files[@]}"; do
             src=${entry%%:*}
             if [[ "$want" == "$src" ]]; then
                 selected+=("$entry")
@@ -51,12 +41,12 @@ if [[ $# -gt 0 ]]; then
         if [[ -z "$found" ]]; then
             echo_fail "No entry matches: $want"
             echo_info "Known entries:"
-            printf '  %s\n' "${all_files[@]}"
+            printf '  %s\n' "${gpg_managed_files[@]}"
             exit 1
         fi
     done
 else
-    selected=("${all_files[@]}")
+    selected=("${gpg_managed_files[@]}")
 fi
 
 # Echo the live plaintext to stdout. Escalate with sudo when the file is
