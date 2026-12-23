@@ -138,12 +138,24 @@ function write_dest() {
     local dest=$1 decrypted=$2
     local dir mode owner group
     dir=$(dirname "$dest")
+    # Decide sudo from the nearest existing ancestor, not $dir
+    # itself. A missing $dir is not writable, which would force
+    # sudo for a home path that needs no privilege. A present
+    # but unwritable file also needs sudo.
+    local sudo_prefix=()
+    local ancestor=$dir
+    while [[ ! -e $ancestor && $ancestor != / ]]; do
+        ancestor=$(dirname "$ancestor")
+    done
+    if [[ ! -w $ancestor || ( -e $dest && ! -w $dest ) ]]; then
+        sudo_prefix=(sudo)
+    fi
     # Numeric ids: install by name fails when the group has no
     # entry in /etc/group, which happens in containers.
     if [[ -e "$dest" ]]; then
-        mode=$(stat -c %a "$dest")
-        owner=$(stat -c %u "$dest")
-        group=$(stat -c %g "$dest")
+        mode=$("${sudo_prefix[@]}" stat -c %a "$dest")
+        owner=$("${sudo_prefix[@]}" stat -c %u "$dest")
+        group=$("${sudo_prefix[@]}" stat -c %g "$dest")
     elif [[ "$dest" == /etc/* ]]; then
         mode=0644
         owner=0
@@ -152,10 +164,6 @@ function write_dest() {
         mode=0644
         owner=$(id -u)
         group=$(id -g)
-    fi
-    local sudo_prefix=()
-    if ! { [[ -e "$dest" && -w "$dest" && -w "$dir" ]] || [[ ! -e "$dest" && -w "$dir" ]]; }; then
-        sudo_prefix=(sudo)
     fi
     "${sudo_prefix[@]}" mkdir -p "$dir"
     "${sudo_prefix[@]}" install -o "$owner" -g "$group" -m "$mode" "$decrypted" "$dest"
