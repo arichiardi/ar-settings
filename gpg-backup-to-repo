@@ -92,7 +92,12 @@ for entry in "${selected[@]}"; do
         reason="ciphertext does not match live content"
         echo_warn "$dest.gpg: $reason"
         while read -r line; do echo_info "  ${line#gpg: }"; done < "$gpg_err"
-        confirm "Re-encrypt $dest.gpg from $src?"
+        # confirm returns 1 on "n"; handle it, or set -e
+        # aborts the whole run instead of skipping this file.
+        confirm "Re-encrypt $dest.gpg from $src?" || {
+            echo_skip "Skipped: $dest.gpg"
+            continue
+        }
     fi
 
     echo_info "Encrypting: $dest.gpg ($reason)"
