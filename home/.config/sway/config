@@ -336,3 +336,7 @@ bindsym XF86AudioMute exec --no-startup-id mute-mic # As opposed to XF86AudioMic
 # Drop-in configuration snippets (provided by the sway package, required for
 # screencast/WebRTC and systemd user environment integration)
 include /etc/sway/config.d/*
+
+# Local drop-ins, relative to this config file. Loaded last, so they win
+# over duplicate settings above. See config.d/10-monitors.
+include config.d/*
