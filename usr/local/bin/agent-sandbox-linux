@@ -48,6 +48,9 @@ bwrap_args=(
     --bind "/run/user/$(id -u)" "/run/user/$(id -u)"
     --dev-bind /dev /dev
     --proc /proc
+    # NVML reads /sys during initialization; without this bind nvidia-smi
+    # fails with a generic OS error even when the device nodes are bound.
+    --ro-bind /sys /sys
     --ro-bind /usr /usr
     --ro-bind /bin /bin
     --ro-bind /lib /lib
