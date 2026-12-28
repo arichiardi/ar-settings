@@ -66,6 +66,17 @@ bwrap_args=(
 # through an unprivileged user namespace, so this works as non-root.
 bwrap_args+=( --unshare-user )
 
+# GPU devices need their own --dev-bind per node. A whole-/dev --dev-bind does
+# not grant working device access to NVML (it reports a generic OS error);
+# binding each /dev/nvidia* node individually with --dev-bind does. Re-binding
+# on top of the whole-/dev bind above leaves the other devices untouched.
+for _nvidia_dev in /dev/nvidia0 /dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm \
+                    /dev/nvidia-uvm-tools /dev/nvidia-modeset /dev/nvidia-caps; do
+    if [[ -e "$_nvidia_dev" ]]; then
+        bwrap_args+=( --dev-bind "$_nvidia_dev" "$_nvidia_dev" )
+    fi
+done
+
 # Choose the primary group. Accept a group name only, never a numeric GID: a number such as
 # 998 names wheel on this host and bypasses the block below. bwrap rejects non-numeric gids,
 # so resolve the name here. bwrap calls setgid with --gid and denies setgroups, so
