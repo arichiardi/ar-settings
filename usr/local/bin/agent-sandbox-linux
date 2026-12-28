@@ -192,8 +192,11 @@ echo_info "Sandbox env: $SANDBOX_AGENT_ENV_WHITELIST"
 
 GIT_TERMINAL_PROMPT=${GIT_TERMINAL_PROMPT:-0}
 
-_user="${USER:-$(id -un)}"
-_grp="$(id -gn)"
+_user="${USER:-$(id -un 2>/dev/null || echo user)}"
+# Inside a nested sandbox the synthetic /etc/group may lack a name for the
+# caller's gid; fall back to nobody instead of dying under set -e.
+_grp="$(id -gn 2>/dev/null || true)"
+_grp="${_grp:-nobody}"
 _pw="${_user}:x:$(id -u):$(id -g):${_user}:${HOME}:${SHELL:-/bin/bash}
 nobody:x:65534:65534:nobody:/nonexistent:/usr/bin/nologin"
 _gr="${_grp}:x:$(id -g):
