@@ -70,8 +70,14 @@ bwrap_args+=( --unshare-user )
 # not grant working device access to NVML (it reports a generic OS error);
 # binding each /dev/nvidia* node individually with --dev-bind does. Re-binding
 # on top of the whole-/dev bind above leaves the other devices untouched.
+# Bind the cap devices as files, not as the /dev/nvidia-caps directory: a
+# directory --dev-bind recreates the nodes with mknod in a tmpfs, owned by
+# the mapped uid, which makes nvidia-cap1 readable and sends NVML down the
+# privileged path. File binds keep the real devtmpfs nodes.
+bwrap_args+=( --dir /dev/nvidia-caps )
 for _nvidia_dev in /dev/nvidia0 /dev/nvidia1 /dev/nvidiactl /dev/nvidia-uvm \
-                    /dev/nvidia-uvm-tools /dev/nvidia-modeset /dev/nvidia-caps; do
+                    /dev/nvidia-uvm-tools /dev/nvidia-modeset \
+                    /dev/nvidia-caps/nvidia-cap1 /dev/nvidia-caps/nvidia-cap2; do
     if [[ -e "$_nvidia_dev" ]]; then
         bwrap_args+=( --dev-bind "$_nvidia_dev" "$_nvidia_dev" )
     fi
