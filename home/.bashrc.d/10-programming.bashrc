@@ -70,8 +70,8 @@ fi
 # pi
 if command -v pi >/dev/null 2>&1 && [[ "${SANDBOX_PI:-1}" != "0" ]]; then
     if is_os darwin; then
-        alias pi="$(pinentry_hint)agent-sandbox-macos pi"
+        alias pi="$(pinentry_hint)agent-sandbox-macos $(which pi)"
     elif is_os linux; then
-        alias pi="$(pinentry_hint)agent-sandbox-linux pi"
+        alias pi="$(pinentry_hint)agent-sandbox-linux $(which pi)"
     fi
 fi

@@ -9,11 +9,6 @@
 #                                    empty mode-0700 tmpfs. The RO/RW/socket lists then bind
 #                                    selected paths back into the tmpfs.
 #   SANDBOX_AGENT_SOCKET_WHITELIST - space-delimited list of host unix sockets bind-mounted RW.
-#   SANDBOX_AGENT_HOME             - sandbox home directory (dst of --dir/--remount-ro, value of
-#                                    HOME inside the sandbox). Default: the caller's $HOME.
-#   SANDBOX_AGENT_DIR_BINDINGS             - space-delimited list of "mode:src:dst" entries (mode ro|rw),
-#                                    applied after the whitelists. Sources outside the sandbox
-#                                    home are reported as external binds.
 #   SANDBOX_AGENT_PRIMARY_GROUP    - one group NAME. Sets the sandbox primary group through
 #                                    bwrap --gid. A numeric GID is refused: it can name wheel.
 #                                    Unset grants no real group (nobody, gid 65534).
@@ -28,10 +23,6 @@ SANDBOX_AGENT_DIR_TMPFS_BINDS="${SANDBOX_AGENT_DIR_TMPFS_BINDS:-}"
 SANDBOX_AGENT_SOCKET_WHITELIST="${SANDBOX_AGENT_SOCKET_WHITELIST:-}"
 SANDBOX_AGENT_PRIMARY_GROUP="${SANDBOX_AGENT_PRIMARY_GROUP:-}"
 SANDBOX_AGENT_GROUP_UNSAFE="${SANDBOX_AGENT_GROUP_UNSAFE:-}"
-SANDBOX_AGENT_HOME="${SANDBOX_AGENT_HOME:-}"
-SANDBOX_AGENT_DIR_BINDINGS="${SANDBOX_AGENT_DIR_BINDINGS:-}"
-_caller_home="$HOME"                                   # remember for the outside-home check
-home="${SANDBOX_AGENT_HOME:-$HOME}"                    # sandbox home; caller HOME irrelevant
 
 echo_info() { echo "ℹ️ $*"; }
 echo_warn() { echo "⚠️ $*" >&2; }
@@ -64,9 +55,8 @@ bwrap_args=(
     --ro-bind /bin /bin
     --ro-bind /lib /lib
     --ro-bind /lib64 /lib64
-    --dir /var/lib          # parent of the default /var/lib/llm; keep --dir /var below
+    --ro-bind "$HOME" "$HOME"
     --dir /var
-    --perms 0700 --tmpfs "$home"   # sandbox home starts empty; --remount-ro below needs a mount point (bwrap 0.13.1: --dir paths are not mount points)
     --symlink ../tmp var/tmp
     --perms 0700 --tmpfs /etc
     --ro-bind /etc/resolv.conf /etc/resolv.conf
@@ -134,32 +124,13 @@ fi
 bwrap_args+=( --gid "$_sandbox_gid" )
 
 # Whitelist entries are literal paths; globs are expanded in the profile
-# (50-sandbox.bash). Disable pathname expansion for the loops below.
-declare -A _seen_dst=()
-_home_bound=0; _home_under=0
-_register_dst() {                                       # $1 = dst (== src for same-path)
-    if [[ -n "${_seen_dst[$1]:-}" ]]; then
-        echo_error "Duplicate bind target: $1"; exit 1
-    fi
-    _seen_dst[$1]=1
-    [[ "$1" == "$home" ]] && _home_bound=1
-    case "$1" in "$home"|"$home"/*) _home_under=1;; esac
-}
-_is_under() { case "$2" in "$1"|"$1"/*) return 0;; *) return 1;; esac; }
-_check_outside_home() {                                 # $1 = same-path whitelist entry
-    if [[ "$_caller_home" != "$home" ]] && _is_under "$_caller_home" "$1" \
-       && ! _is_under "$home" "$1"; then
-        echo_error "Whitelist entry outside sandbox home: $1"; exit 1
-    fi
-}
+# (07-sandbox.bash). Disable pathname expansion for the loops below.
 set -f
 
 # Tmpfs mounts first: the tmpfs hides the host contents of the directory and
 # gives a writable, mode-0700 root. The RW, socket, and RO binds below then
 # expose only the selected paths inside the tmpfs.
 for dir in $SANDBOX_AGENT_DIR_TMPFS_BINDS; do
-    _register_dst "$dir"
-    _check_outside_home "$dir"
     if [[ -d "$dir" ]]; then
         bwrap_args+=( --perms 0700 --tmpfs "$dir" )
     else
@@ -168,8 +139,6 @@ for dir in $SANDBOX_AGENT_DIR_TMPFS_BINDS; do
 done
 
 for path in $SANDBOX_AGENT_DIR_RW_WHITELIST; do
-    _register_dst "$path"
-    _check_outside_home "$path"
     if [[ -e "$path" ]]; then
         bwrap_args+=( --bind "$path" "$path" )
     else
@@ -180,8 +149,6 @@ done
 # Unix sockets always need a read-write bind so the host daemons stay
 # reachable. bwrap binds them with --bind, like a path.
 for socket in $SANDBOX_AGENT_SOCKET_WHITELIST; do
-    _register_dst "$socket"
-    _check_outside_home "$socket"
     if [[ -S "$socket" ]]; then
         bwrap_args+=( --bind "$socket" "$socket" )
     else
@@ -190,73 +157,26 @@ for socket in $SANDBOX_AGENT_SOCKET_WHITELIST; do
 done
 
 
-# Extra binds: SANDBOX_AGENT_DIR_BINDINGS is space-delimited "mode:src:dst" (mode ro|rw),
-# applied before the RO loop so destinations under an RO parent are created
-# while the parent is still writable. Within the list, a nested bind (parent
-# dir first, then child file) wins over its parent. set -f is still active,
-# so the list word-splits.
-for _entry in $SANDBOX_AGENT_DIR_BINDINGS; do
-    IFS=':' read -r _mode _src _dst _extra <<<"$_entry"
-    if [[ -z "${_mode:-}" || -z "${_src:-}" || -z "${_dst:-}" || -n "${_extra:-}" ]]; then
-        echo_error "Malformed bind entry: $_entry"; exit 1
-    fi
-    case "$_mode" in
-        ro|rw) ;;
-        *) echo_error "Unknown bind mode: $_mode"; exit 1 ;;
-    esac
-    _register_dst "$_dst"
-    if ! _is_under "$home" "$_src"; then
-        echo_info "External bind: $_dst <- $_src (source outside sandbox home)"
-    fi
-    if [[ -e "$_src" ]]; then
-        if [[ "$_mode" == "ro" ]]; then bwrap_args+=( --ro-bind "$_src" "$_dst" )
-        else bwrap_args+=( --bind "$_src" "$_dst" ); fi
-    else
-        echo_warn "BIND skipped: $_src does not exist"
-    fi
-done
-unset _entry _mode _src _dst _extra
-
 # RO binds. A read-only bind area is recursive: --ro-bind forces every bind
 # under it read-only. So an RO path that is an ancestor of an RW path must not
-# be a recursive ro area, or it swallows the rw child. Bind such a parent rw,
-# then re-bind each existing rw child on top of it, then remount the parent
-# read-only non-recursively. The child binds sit above the parent mount, so
-# the parent's --remount-ro (non-recursive) leaves them rw. Child binds are
-# intentional re-binds of the same dst, so they bypass _register_dst.
+# be a recursive ro area, or it swallows the rw child (EROFS, notably on ZFS
+# where /opt, /opt/llm and /opt/polystrata share one dataset superblock).
+# Bind such a parent rw, then re-bind each rw child on top of it, then
+# remount the parent read-only non-recursively. The child binds sit above the
+# parent mount, so the parent's --remount-ro (non-recursive) leaves them rw.
 for path in $SANDBOX_AGENT_DIR_RO_WHITELIST; do
-    _register_dst "$path"
-    _check_outside_home "$path"
     if [[ ! -e "$path" ]]; then
         echo_warn "RO bind skipped: $path does not exist"
         continue
     fi
-    # Children: RW whitelist entries and BIND destinations under this RO parent.
-    # Re-binding them after the parent bind puts them back on top; the
-    # non-recursive --remount-ro then leaves them with their own mode.
-    children=()
+    rw_children=()
     for rw in $SANDBOX_AGENT_DIR_RW_WHITELIST; do
-        case "$rw" in "$path"/*) children+=( "rw:$rw:$rw" ) ;; esac
+        case "$rw" in "$path"/*) rw_children+=( "$rw" ) ;; esac
     done
-    for _entry in $SANDBOX_AGENT_DIR_BINDINGS; do
-        IFS=':' read -r _cmode _csrc _cdst _cextra <<<"$_entry"
-        case "$_cdst" in "$path"/*) children+=( "${_cmode}:${_csrc}:${_cdst}" ) ;; esac
-    done
-    if [[ "$path" == "$home" ]]; then
-        # The home is a tmpfs, not a real directory: a self-bind fails
-        # (source lookup after the tmpfs mount), and children were already
-        # bound by the earlier loops. Remount only.
-        bwrap_args+=( --remount-ro "$path" )
-    elif [[ "${#children[@]}" -gt 0 ]]; then
+    if [[ "${#rw_children[@]}" -gt 0 ]]; then
         bwrap_args+=( --bind "$path" "$path" )
-        for child_spec in "${children[@]}"; do
-            IFS=':' read -r _cmode _csrc _cdst <<<"$child_spec"
-            if [[ -e "$_csrc" ]]; then
-                if [[ "$_cmode" == "ro" ]]; then bwrap_args+=( --ro-bind "$_csrc" "$_cdst" )
-                else bwrap_args+=( --bind "$_csrc" "$_cdst" ); fi
-            else
-                echo_warn "Child bind skipped: $_csrc does not exist"
-            fi
+        for child in "${rw_children[@]}"; do
+            bwrap_args+=( --bind "$child" "$child" )
         done
         bwrap_args+=( --remount-ro "$path" )
     else
@@ -269,13 +189,6 @@ done
 # silently vanishing into the tmpfs. --remount-ro does not recurse, so the
 # explicit binds above stay mounted. Any file that must be writable needs
 # an explicit RW bind, added before this line.
-if [[ "$_home_bound" -eq 0 ]]; then
-    echo_info "Sandbox home is reconstructed from explicit binds only"
-fi
-if [[ "$_home_under" -eq 0 ]]; then
-    echo_warn "Sandbox home is empty inside the sandbox"
-fi
-bwrap_args+=( --remount-ro "$home" )     # bare home stays RO; child RW binds unaffected
 bwrap_args+=( --remount-ro /etc )
 
 for var in $SANDBOX_AGENT_ENV_WHITELIST; do
@@ -284,27 +197,18 @@ for var in $SANDBOX_AGENT_ENV_WHITELIST; do
     fi
 done
 
-# Force HOME after the whitelist loop so a whitelisted HOME from the caller
-# cannot override it; the sandbox HOME always matches the bind layout.
-# The XDG dirs are HOME-relative by default, so a caller-set absolute value
-# would point at the caller's home and bypass the binds.
-bwrap_args+=( --setenv HOME "$home" )
-bwrap_args+=( --setenv XDG_CONFIG_HOME "$home/.config" )
-bwrap_args+=( --setenv XDG_DATA_HOME "$home/.local/share" )
-bwrap_args+=( --setenv XDG_CACHE_HOME "$home/.cache" )
-bwrap_args+=( --setenv XDG_STATE_HOME "$home/.local/state" )
-
 set +f
 
 echo_info "Sandbox env: $SANDBOX_AGENT_ENV_WHITELIST"
 
 GIT_TERMINAL_PROMPT=${GIT_TERMINAL_PROMPT:-0}
 
-_user="${USER:-$(id -un)}"
-# gid 1004 has no group name on this host: `id -gn` fails, and under set -e
-# that would kill every launch. Fall back to the numeric gid.
-_grp="$(id -gn 2>/dev/null || id -g)"
-_pw="${_user}:x:$(id -u):$(id -g):${_user}:${home}:${SHELL:-/bin/bash}
+_user="${USER:-$(id -un 2>/dev/null || echo user)}"
+# Inside a nested sandbox the synthetic /etc/group may lack a name for the
+# caller's gid; fall back to nobody instead of dying under set -e.
+_grp="$(id -gn 2>/dev/null || true)"
+_grp="${_grp:-nobody}"
+_pw="${_user}:x:$(id -u):$(id -g):${_user}:${HOME}:${SHELL:-/bin/bash}
 nobody:x:65534:65534:nobody:/nonexistent:/usr/bin/nologin"
 # Carry the resolved primary group into the synthetic /etc/group. Without
 # it, a nested run's getent finds no entry, falls back to gid 65534, and
