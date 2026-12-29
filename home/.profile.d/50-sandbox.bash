@@ -1,3 +1,10 @@
+# Default the sandbox home to the llm home; an explicit SANDBOX_AGENT_HOME
+# from the environment wins.
+export SANDBOX_AGENT_HOME="${SANDBOX_AGENT_HOME:-/var/lib/llm}"
+
+_sandbox_home="${SANDBOX_AGENT_HOME:-$HOME}"
+export SANDBOX_AGENT_HOME="$_sandbox_home"
+
 _sandbox_agent_env_whitelist=(
     ALTERNATE_EDITOR
     ASDF_DATA_DIR
@@ -30,6 +37,7 @@ _sandbox_agent_env_whitelist=(
     PGUSER
     PI_ACP_ENABLE_EMBEDDED_CONTEXT
     PI_CODING_AGENT_DIR
+    PI_CODING_AGENT_SESSION_DIR
     PI_TELEMETRY
     PINENTRY_USER_DATA
     SEARXNG_URL
@@ -41,42 +49,49 @@ _sandbox_agent_env_whitelist=(
 export SANDBOX_AGENT_ENV_WHITELIST="${_sandbox_agent_env_whitelist[*]}"
 
 _sandbox_agent_dir_tmpfs_binds=(
-    "$HOME/.config/gh"
-    "$HOME/.ssh"
+    "$_sandbox_home/.config/gh"
+    "$_sandbox_home/.ssh"          # tmpfs-hide + whitelist, as today; no BIND needed
 )
 
 _sandbox_agent_dir_ro_whitelist=(
-    "$HOME/.tool-versions"
-    "$HOME/.ssh/config"
-    "$HOME/.ssh/authorized_keys"
+    "$_sandbox_home/.tool-versions"
+    "$_sandbox_home/.bashrc"
+    "$_sandbox_home/.profile"
+    "$_sandbox_home/.bash_aliases"
+    "$_sandbox_home/.ssh/config"
+    "$_sandbox_home/.ssh/authorized_keys"
     "/var/log/journal"
     "/run/log/journal"
     "/usr/lib/systemd"
+    "/opt/pi-coding-agent"
 )
 
-for _pubkey in "$HOME/.ssh"/*.pub; do
+for _pubkey in "$_sandbox_home/.ssh"/*.pub; do
     [[ -e "$_pubkey" ]] && _sandbox_agent_dir_ro_whitelist+=("$_pubkey")
 done
 unset _pubkey
 
-[[ -n "${ASDF_DATA_DIR:-}" ]] && _sandbox_agent_dir_ro_whitelist+=("$ASDF_DATA_DIR")
 
 _sandbox_agent_dir_rw_whitelist=(
-    "$HOME/.agents"
-    "$HOME/.babashka"
-    "$HOME/.cache/clojure"
-    "$HOME/.config/clojure"
-    "$HOME/.config/emacs"
-    "$HOME/.config/goose"
-    "$HOME/.config/pi"
-    "$HOME/.deps.clj"
-    "$HOME/.gitlibs"
-    "$HOME/.local/bin"
-    "$HOME/.m2"
-    "$HOME/.pi"
-    "$HOME/git"
-    "$HOME/tmp"
-    "$HOME/.ssh/known_hosts"
+    "$_sandbox_home/.agents"
+    "$_sandbox_home/.babashka"
+    "$_sandbox_home/.cache/clojure"
+    "$_sandbox_home/.config"
+    "$_sandbox_home/.deps.clj"
+    "$_sandbox_home/.gitlibs"
+    "$_sandbox_home/.local/bin"
+    "$_sandbox_home/.m2"
+    "$_sandbox_home/tmp"
+    "$_sandbox_home/.ssh/known_hosts"
+)
+
+# _sandbox_agent_dir_bindings: the extra binds, one "rw:source:dest"
+# (or "ro:source:dest") entry each. SANDBOX_AGENT_DIR_BINDINGS: the same
+# list joined with spaces, which the script reads. Caller $HOME
+# binds are the caller's choice: define them in the local
+# profile (91-sandbox-local.bash), not here.
+_sandbox_agent_dir_bindings=(
+    # Example: "rw:$HOME/git:$_sandbox_home/git"
 )
 
 _sandbox_agent_socket_whitelist=()
@@ -85,7 +100,7 @@ _sandbox_agent_socket_whitelist=()
 # group. Journal access uses UID ACLs; see init-sandbox-linux.
 _sandbox_agent_primary_group=""
 
-_sandbox_agent_gnupg_home="${GNUPGHOME:-$HOME/.gnupg}"
+_sandbox_agent_gnupg_home="${GNUPGHOME:-$_sandbox_home/.gnupg}"
 
 if [[ -d "$_sandbox_agent_gnupg_home" ]]; then
     _sandbox_agent_dir_tmpfs_binds+=("$_sandbox_agent_gnupg_home")
@@ -107,6 +122,7 @@ if [[ -d "$_sandbox_agent_gnupg_home" ]]; then
     )
 fi
 
+export SANDBOX_AGENT_DIR_BINDINGS="${_sandbox_agent_dir_bindings[*]}"
 export SANDBOX_AGENT_DIR_TMPFS_BINDS="${_sandbox_agent_dir_tmpfs_binds[*]}"
 export SANDBOX_AGENT_DIR_RO_WHITELIST="${_sandbox_agent_dir_ro_whitelist[*]}"
 export SANDBOX_AGENT_DIR_RW_WHITELIST="${_sandbox_agent_dir_rw_whitelist[*]}"

@@ -6,7 +6,7 @@
 ;; ============================================================
 
 ;;
-;; Home-directory RW/RO grants live in home/.profile.d/07-sandbox.bash.
+;; Home-directory RW/RO grants live in home/.profile.d/50-sandbox.bash.
 ;; agent-sandbox-macos passes those whitelists to safehouse with --add-dirs
 ;; and --add-dirs-ro. Keep only macOS-only system rules, special-cased paths
 ;; (GPG, SSH), and explicit denials here.
